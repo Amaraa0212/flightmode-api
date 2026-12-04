@@ -65,4 +65,18 @@ class AirportAdminTest extends TestCase
             $this->getJson("/api/v1/dcs/flights/{$inbound->id}")->assertForbidden();
         }
     }
+
+    public function test_station_users_without_an_airline_can_be_put_on_the_gate(): void
+    {
+        $flight = $this->makeFlight();
+        $station = $this->makeUser('station-agent', ['airline_id' => null, 'name' => 'Station agent']);
+        $elsewhere = $this->makeUser('station-agent', ['airline_id' => null, 'airport_id' => $this->pqc->id, 'name' => 'Other station']);
+        $this->actingAsRole('airline-staff');
+
+        $names = collect($this->getJson("/api/v1/admin/flights/{$flight->id}/gate-agents/candidates")->assertOk()->json('data'))->pluck('name');
+        $this->assertContains($station->name, $names);
+        $this->assertNotContains($elsewhere->name, $names);
+
+        $this->putJson("/api/v1/admin/flights/{$flight->id}/gate-agents", ['user_ids' => [$station->id]])->assertOk();
+    }
 }

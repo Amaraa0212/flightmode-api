@@ -249,9 +249,15 @@ class FlightOperationController extends Controller
 
     private function assignableAgents(User $actor, Flight $flight)
     {
+        // Airline staff of the flight's airline, and station staff of its departure airport (a station user may have
+        // no airline: they work every airline's flights there)
         return User::query()->where('is_active', true)
-            ->whereHas('role', fn ($q) => $q->whereIn('scope', [RoleScope::Airline->value, RoleScope::Airport->value]))
-            ->where('airline_id', $flight->airline_id)
+            ->where(fn ($q) => $q
+                ->where(fn ($q) => $q->where('airline_id', $flight->airline_id)
+                    ->whereHas('role', fn ($r) => $r->where('scope', RoleScope::Airline->value)))
+                ->orWhere(fn ($q) => $q->where('airport_id', $flight->origin_airport_id)
+                    ->where(fn ($a) => $a->whereNull('airline_id')->orWhere('airline_id', $flight->airline_id))
+                    ->whereHas('role', fn ($r) => $r->where('scope', RoleScope::Airport->value))))
             ->orderBy('name')
             ->get();
     }

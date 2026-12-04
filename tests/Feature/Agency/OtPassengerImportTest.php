@@ -155,6 +155,23 @@ class OtPassengerImportTest extends TestCase
             ->assertJsonPath('message', fn (string $m) => str_contains($m, "other agencies' fixed quotas"));
     }
 
+    public function test_ot_workers_fill_the_other_cabins_once_economy_is_full(): void
+    {
+        // a pool on a C 8 + Y 48 aircraft, another agency holds all economy seats but 2: 4 workers still fit (2 Y, 2 C)
+        $flight = $this->makeFlight(now()->addDays(5), ['destination_airport_id' => $this->allocation->outboundFlight->destination_airport_id]);
+        $size = app(AllocationService::class)->cabinAllocationRoom($flight, CabinClass::Economy);
+        $other = Agency::create(['name' => 'Other agency', 'code' => 'OTHER']);
+        $other->airlines()->attach($this->airline->id, ['is_active' => true]);
+        $this->makeAllocation($flight, seats: $size - 2, cabins: ['Y' => $size - 2], extra: ['agency_id' => $other->id]);
+        $this->allocation = $this->makeAllocation($flight, seats: 0, cabins: [], extra: ['mode' => AgencyAllocation::POOL]);
+
+        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. C Three', '3'], ['Mr. D Four', '4']]))
+            ->assertCreated()->assertJsonPath('data.created', 4)->assertJsonPath('data.waitlisted', 0);
+
+        $cabins = Passenger::query()->orderBy('person_code')->get()->map(fn ($p) => $p->segments()->first()->cabin_class->value)->all();
+        $this->assertSame(['Y', 'Y', 'C', 'C'], $cabins);
+    }
+
     public function test_a_wrong_file_is_refused_and_nothing_is_saved(): void
     {
         $this->upload($this->report([['Mr. Aldar', '1'], ['Mr. Бат Дорж', '2'], ['Mr. Bat Dorj', '1']]))

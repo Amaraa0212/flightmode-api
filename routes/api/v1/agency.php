@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\Agency\AllocationController;
 use App\Http\Controllers\Api\V1\Agency\BookingController;
 use App\Http\Controllers\Api\V1\Agency\ConditionsController;
 use App\Http\Controllers\Api\V1\Agency\HoldController;
+use App\Http\Controllers\Api\V1\Agency\ReportController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -33,6 +34,13 @@ Route::middleware('can:agency.portal')->group(function () {
     Route::get('holds', [HoldController::class, 'index']);
     Route::post('holds', [HoldController::class, 'store']);
     Route::delete('holds/{hold}', [HoldController::class, 'destroy']);
+
+    // PNL and station report of the quota flights: only the agency's own passengers
+    Route::middleware('perm:agency_reports.view')->group(function () {
+        Route::get('reports/flights', [ReportController::class, 'flights']);
+        Route::get('reports/station', [ReportController::class, 'station']);
+        Route::get('reports/flights/{flight}/pnl', [ReportController::class, 'pnl']);
+    });
 
     // prepaid balance with each airline
     Route::get('accounts', [AccountController::class, 'index']);
