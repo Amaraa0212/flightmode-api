@@ -259,10 +259,13 @@ class FlightController extends Controller
             // a cancelled passenger (or a removed infant) is deleted; their cancelled coupon is still listed
             ->with(['passenger' => fn ($q) => $q->withTrashed(), 'passenger.booking' => fn ($q) => $q->withTrashed(), 'passenger.booking.agency', 'ssrCodes', 'checkedBaggage'])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
-            ->when($request->filled('search'), fn ($q) => $q->whereHas('passenger', fn ($p) => $p
-                ->where('last_name', 'like', '%'.$request->string('search').'%')
-                ->orWhere('first_name', 'like', '%'.$request->string('search').'%')
-                ->orWhere('document_number', $request->string('search'))))
+            ->when($request->filled('search'), fn ($q) => $q->where(fn ($x) => $x
+                ->whereHas('passenger', fn ($p) => $p
+                    ->where('last_name', 'like', '%'.$request->string('search').'%')
+                    ->orWhere('first_name', 'like', '%'.$request->string('search').'%')
+                    ->orWhere('document_number', $request->string('search')))
+                // the e-ticket number (ETKT)
+                ->orWhere('ticket_number', $request->string('search'))))
             ->get()
             ->sortBy(fn ($s) => $s->passenger->last_name.' '.$s->passenger->first_name)
             ->values();

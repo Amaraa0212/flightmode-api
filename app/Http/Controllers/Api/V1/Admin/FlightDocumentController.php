@@ -51,6 +51,8 @@ class FlightDocumentController extends Controller
         return response($file['content'], 200, [
             'Content-Type' => 'text/plain; charset=UTF-8',
             'Content-Disposition' => 'attachment; filename="'.$file['filename'].'"',
+            // the back office (another origin) names the .txt it saves after it
+            'Access-Control-Expose-Headers' => 'Content-Disposition',
         ]);
     }
 
