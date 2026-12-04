@@ -17,8 +17,11 @@ use Illuminate\Support\Carbon;
  */
 class PnlGenerator
 {
-    /** @return array{filename: string, content: string} */
-    public function generate(Flight $flight): array
+    /**
+     * @param  ?int  $agencyId  only that agency's passengers (the agency portal)
+     * @return array{filename: string, content: string}
+     */
+    public function generate(Flight $flight, ?int $agencyId = null): array
     {
         $flight->loadMissing(['origin', 'destination', 'airline']);
         $departure = $flight->scheduled_departure_at->copy()->timezone($flight->origin->timezone);
@@ -28,6 +31,7 @@ class PnlGenerator
             ->where('flight_id', $flight->id)
             ->whereNotIn('status', [SegmentStatus::Cancelled, SegmentStatus::Waitlisted])
             ->whereHas('passenger', fn ($q) => $q->whereNull('infant_of_passenger_id'))
+            ->when($agencyId, fn ($q) => $q->whereHas('passenger.booking', fn ($b) => $b->where('agency_id', $agencyId)))
             ->get()
             ->sortByDesc(fn ($s) => $s->passenger->date_of_birth);
 

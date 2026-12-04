@@ -89,6 +89,63 @@ class ReportService
     }
 
     /**
+     * Agency portal station report: departed (or gate closed) flights of the agency's quotas in the period with the
+     * airline's times and the agency's own passengers and bags.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function agencyStation(User $user, ?string $from, ?string $to): Collection
+    {
+        $flights = $this->flights($user, ['from' => $from, 'to' => $to])
+            ->whereIn('status', [FlightStatus::Departed->value, FlightStatus::GateClosed->value])
+            ->with(['origin', 'destination'])
+            ->orderByDesc('scheduled_departure_at')
+            ->get();
+        $own = fn ($q) => $q->whereHas('passenger.booking', fn ($b) => $b->where('agency_id', $user->agency_id));
+
+        $counts = PassengerSegment::query()->whereIn('flight_id', $flights->pluck('id'))
+            ->whereNotIn('status', [SegmentStatus::Cancelled->value, SegmentStatus::Waitlisted->value])
+            ->whereHas('passenger', fn ($q) => $q->whereNull('infant_of_passenger_id'))
+            ->where($own)
+            ->select('flight_id')
+            ->selectRaw('COUNT(*) as booked')
+            // gate closed: checked in but not scanned flew too (as in the traffic report)
+            ->selectRaw('SUM(CASE WHEN status IN (?, ?, ?) THEN 1 ELSE 0 END) as flown',
+                [SegmentStatus::Boarded->value, SegmentStatus::Flown->value, SegmentStatus::CheckedIn->value])
+            ->groupBy('flight_id')->get()->keyBy('flight_id');
+
+        $baggage = DB::table('checked_baggage')->whereIn('checked_baggage.flight_id', $flights->pluck('id'))
+            ->join('passenger_segments', 'passenger_segments.id', '=', 'checked_baggage.passenger_segment_id')
+            ->join('passengers', 'passengers.id', '=', 'passenger_segments.passenger_id')
+            ->join('bookings', 'bookings.id', '=', 'passengers.booking_id')
+            ->where('bookings.agency_id', $user->agency_id)
+            ->select('checked_baggage.flight_id')->selectRaw('SUM(checked_baggage.pieces) as pieces, SUM(checked_baggage.weight_kg) as weight')
+            ->groupBy('checked_baggage.flight_id')->get()->keyBy('flight_id');
+
+        return $flights->map(function (Flight $flight) use ($counts, $baggage) {
+            $c = $counts->get($flight->id);
+            $b = $baggage->get($flight->id);
+
+            return [
+                'flight_id' => $flight->id,
+                'flight_number' => $flight->flight_number,
+                'route' => $flight->route(),
+                'departure_at' => $flight->departureAt()->toIso8601String(),
+                'status' => $flight->status->value,
+                'off_block_at' => $flight->off_block_at?->toIso8601String(),
+                'takeoff_at' => $flight->takeoff_at?->toIso8601String(),
+                'estimated_arrival_at' => $flight->estimated_arrival_at?->toIso8601String(),
+                'delay_reason' => $flight->status_reason,
+                'booked' => (int) ($c->booked ?? 0),
+                'flown' => (int) ($c->flown ?? 0),
+                'no_show' => max(0, (int) ($c->booked ?? 0) - (int) ($c->flown ?? 0)),
+                'baggage_pieces' => (int) ($b->pieces ?? 0),
+                'baggage_weight_kg' => (float) ($b->weight ?? 0),
+            ];
+        })->values();
+    }
+
+    /**
      * Issued tickets on the airline's scheduled flights by agent, month of booking or route. Charter flights are left out.
      *
      * @param  array{from?: ?string, to?: ?string, origin?: ?string, destination?: ?string, group: string}  $filters

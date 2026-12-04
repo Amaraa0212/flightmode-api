@@ -26,10 +26,11 @@ class AllocationController extends Controller
         private readonly ScheduleChanges $scheduleChanges,
     ) {}
 
-    /** ?status=active|past (active = departs more than 2 hours from now). */
+    /** ?status=active|past (active = departs more than 2 hours from now) &sort=asc|desc (by departure; upcoming first by default, past latest first). */
     public function index(Request $request): AnonymousResourceCollection
     {
         $past = $request->input('status') === 'past';
+        $direction = in_array($request->input('sort'), ['asc', 'desc'], true) ? $request->input('sort') : ($past ? 'desc' : 'asc');
 
         $allocations = $this->access->allocations(AgencyAllocation::query(), $request->user())
             ->with(['airline', 'agency', 'cabins', 'fares.fare', 'outboundFlight.origin', 'outboundFlight.destination', 'returnFlight.origin', 'returnFlight.destination'])
@@ -38,7 +39,7 @@ class AllocationController extends Controller
             ->whereNull('flights.deleted_at')
             ->where('flights.scheduled_departure_at', $past ? '<' : '>=', now()->addHours(2))
             ->when($past, fn ($q) => $q->where('flights.scheduled_departure_at', '>=', now()->subMonths(3)))
-            ->orderBy('flights.scheduled_departure_at', $past ? 'desc' : 'asc')
+            ->orderBy('flights.scheduled_departure_at', $direction)
             ->select('agency_allocations.*')
             ->paginate($request->integer('per_page', 50));
 
