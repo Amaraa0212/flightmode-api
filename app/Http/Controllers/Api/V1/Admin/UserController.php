@@ -147,7 +147,9 @@ class UserController extends Controller
             ->when(! $actor->isSystemAdmin(), fn ($q) => $q->where('scope', '!=', RoleScope::Admin->value)
                 // an airline's own roles only for that airline
                 ->where(fn ($x) => $x->whereNull('airline_id')->orWhere('airline_id', $actor->airline_id ?? 0)))
-            ->when(! $actor->isSystemAdmin() && ! $actor->airline_id, fn ($q) => $q->where('scope', RoleScope::Agency->value))
+            // an airport administrator gives station roles only
+            ->when($actor->isAirportUser(), fn ($q) => $q->where('scope', RoleScope::Airport->value))
+            ->when(! $actor->isSystemAdmin() && ! $actor->isAirportUser() && ! $actor->airline_id, fn ($q) => $q->where('scope', RoleScope::Agency->value))
             ->get(['id', 'name', 'slug', 'scope', 'airline_id']);
 
         return response()->json(['data' => $roles->map(fn (Role $r) => [
@@ -158,7 +160,12 @@ class UserController extends Controller
     private function visible(User $actor): Builder
     {
         return User::query()->when(! $actor->isSystemAdmin(), function (Builder $q) use ($actor) {
-            if ($actor->airline_id) {
+            if ($actor->isAirportUser()) {
+                // the station's own users (of the same ground handler airline, when the administrator has one)
+                $q->where('airport_id', $actor->airport_id ?? 0)
+                    ->whereHas('role', fn ($r) => $r->where('scope', RoleScope::Airport->value))
+                    ->when($actor->airline_id, fn ($x) => $x->where('airline_id', $actor->airline_id), fn ($x) => $x->whereNull('airline_id'));
+            } elseif ($actor->airline_id) {
                 // the agencies this airline created (its direct agencies), not every contracted one
                 $agencyIds = $this->ownAgencyIds($actor);
                 $q->where(fn ($x) => $x->where('airline_id', $actor->airline_id)->orWhereIn('agency_id', $agencyIds));
@@ -196,7 +203,14 @@ class UserController extends Controller
                 throw new AuthorizationException('You cannot assign this role.');
             }
 
-            if ($actor->airline_id) {
+            if ($actor->isAirportUser()) {
+                if ($role->scope !== RoleScope::Airport) {
+                    throw new AuthorizationException('You can only create station users.');
+                }
+                $data['airport_id'] = $actor->airport_id;
+                $data['airline_id'] = $actor->airline_id;
+                $data['agency_id'] = null;
+            } elseif ($actor->airline_id) {
                 if ($role->scope === RoleScope::Agency) {
                     if (! in_array((int) ($data['agency_id'] ?? 0), $this->ownAgencyIds($actor), true)) {
                         throw ValidationException::withMessages(['agency_id' => 'Choose an agency your airline created.']);

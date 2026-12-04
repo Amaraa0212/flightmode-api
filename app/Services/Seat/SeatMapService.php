@@ -77,6 +77,8 @@ class SeatMapService
                     'status' => $occupant->status->value,
                     // an infant on the lap: zone counts show ADT+INF
                     'has_infant' => $occupant->passenger?->infant !== null,
+                    // ADT / CHD: zone counts show adults and children apart
+                    'passenger_type' => $occupant->passenger?->type?->value,
                 ] : null,
             ], fn ($v) => $v !== null);
         });

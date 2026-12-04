@@ -37,6 +37,11 @@ class RoleSeeder extends Seeder
             ['slug' => 'station-agent', 'name' => 'Station check-in agent', 'scope' => RoleScope::Airport, 'permissions' => [
                 'flights.view', 'flights.operate', 'bookings.view', 'reports.view', 'dcs.access', 'dcs.checkin', 'gate.access',
             ]],
+            // station manager: the station agents' rights + adds / manages the users of its own station
+            ['slug' => 'airport-admin', 'name' => 'Airport administrator', 'scope' => RoleScope::Airport, 'permissions' => [
+                'flights.view', 'flights.operate', 'bookings.view', 'reports.view', 'dcs.access', 'dcs.checkin', 'gate.access',
+                'gate.view_all', 'users.manage',
+            ]],
             ['slug' => 'gate-agent', 'name' => 'Gate agent', 'scope' => RoleScope::Airport, 'permissions' => ['gate.access']],
             ['slug' => 'agency-admin', 'name' => 'Agency administrator', 'scope' => RoleScope::Agency, 'permissions' => [
                 'agency.portal', 'users.manage', 'charters.manage', 'agency_conditions.manage',
