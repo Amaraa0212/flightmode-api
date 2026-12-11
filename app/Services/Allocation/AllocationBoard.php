@@ -58,6 +58,7 @@ class AllocationBoard
             return [
                 'allocation_id' => $a->id,
                 'agency' => ['id' => $a->agency_id, 'name' => $a->agency?->name],
+                'agency_active' => $a->agencyActive(),
                 'mode' => $a->mode,
                 'seats' => $a->seats,
                 'cabins' => $a->cabins->mapWithKeys(fn ($c) => [$c->cabin_class->value => $c->seats])->all(),

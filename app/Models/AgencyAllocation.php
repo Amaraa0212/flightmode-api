@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\FlightStatus;
+use App\Exceptions\BusinessRuleException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -73,6 +74,20 @@ class AgencyAllocation extends Model
     public function bookings(): HasMany
     {
         return $this->hasMany(Booking::class);
+    }
+
+    /** false: the airline switched the agency off — the allocation stays, but the agency cannot book on it */
+    public function agencyActive(): bool
+    {
+        return Agency::sellsFor((int) $this->agency_id, (int) $this->airline_id);
+    }
+
+    /** For everything an agency user adds or changes on the allocation (airline staff may still book on it). */
+    public function assertAgencyActive(): void
+    {
+        if (! $this->agencyActive()) {
+            throw BusinessRuleException::make('agency_inactive', 'The airline has made your agency inactive: you cannot add or change passengers. Contact the airline.', status: 403);
+        }
     }
 
     public function isPool(): bool

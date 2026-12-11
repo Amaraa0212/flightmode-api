@@ -30,6 +30,7 @@ class AgencyHoldResource extends JsonResource
             'id' => $this->id,
             'agency_id' => $this->agency_id,
             'allocation_id' => $this->agency_allocation_id,
+            'agency_active' => $allocation?->agencyActive() ?? true,
             'allocation_fare_id' => $this->agency_allocation_fare_id,
             'fare_id' => $this->fare_id,
             'cabin_class' => $this->cabin_class->value,

@@ -38,6 +38,8 @@ class AllocationResource extends JsonResource
             'airline' => $this->whenLoaded('airline', fn () => $this->airline ? ['id' => $this->airline->id, 'name' => $this->airline->name] : null),
             'agency' => $this->whenLoaded('agency', fn () => ['id' => $this->agency->id, 'name' => $this->agency->name]),
             'agency_id' => $this->agency_id,
+            // false: the airline made the agency inactive — shown dimmed, the agency cannot book on it
+            'agency_active' => $this->agencyActive(),
             'outbound_flight' => new FlightResource($this->whenLoaded('outboundFlight')),
             'return_flight' => new FlightResource($this->whenLoaded('returnFlight')),
             'mode' => $this->mode,

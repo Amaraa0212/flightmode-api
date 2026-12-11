@@ -30,6 +30,9 @@ class HoldService
         return DB::transaction(function () use ($allocation, $cabin, $seats, $bucketId, $actor, $channel, $fareId) {
             $allocation = AgencyAllocation::query()->with(['cabins', 'fares', 'outboundFlight', 'returnFlight'])->lockForUpdate()->findOrFail($allocation->id);
 
+            if ($actor->isAgencyUser()) {
+                $allocation->assertAgencyActive();
+            }
             if (! $allocation->isOpenForNames()) {
                 throw BusinessRuleException::make('names_deadline_passed', $allocation->namesClosedMessage());
             }

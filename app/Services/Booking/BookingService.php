@@ -798,6 +798,10 @@ class BookingService
             throw BusinessRuleException::make('allocation_other_agency', 'This allocation belongs to another agency.', status: 403);
         }
 
+        if ($actor->isAgencyUser()) {
+            $allocation->assertAgencyActive();
+        }
+
         if ($actor->isAgencyUser() && ! $allocation->isOpenForNames()) {
             throw BusinessRuleException::make('names_deadline_passed', $allocation->namesClosedMessage());
         }

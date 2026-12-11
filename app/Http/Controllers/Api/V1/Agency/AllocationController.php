@@ -189,6 +189,8 @@ class AllocationController extends Controller
                 ->when(! $openJaw, fn ($c) => $c->where('origin_airport_id', $outbound->destination_airport_id)))
             ->when(! $openJaw, fn ($q) => $q->where('airline_id', $allocation->airline_id))
             ->get()
+            // not on an airline that made the agency inactive
+            ->filter(fn (AgencyAllocation $a) => $a->agencyActive())
             ->sortBy(fn (AgencyAllocation $a) => $a->outboundFlight->scheduled_departure_at)->values();
 
         return AllocationResource::collection($options);

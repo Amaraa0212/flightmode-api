@@ -45,6 +45,14 @@ class Agency extends Model
         return $this->belongsToMany(Airline::class)->withPivot(['is_active', 'can_import_passengers', 'can_assign_seats'])->withTimestamps();
     }
 
+    /** May sell this airline now: the agency is active and its contract with the airline (Agents permission) is too. */
+    public static function sellsFor(int $agencyId, int $airlineId): bool
+    {
+        return self::query()->whereKey($agencyId)->where('is_active', true)
+            ->whereHas('airlines', fn ($q) => $q->whereKey($airlineId)->where('agency_airline.is_active', true))
+            ->exists();
+    }
+
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
