@@ -118,6 +118,33 @@ class FlightDocumentsTest extends TestCase
         $this->assertStringContainsString('"ANU"', $csv->getContent());
     }
 
+    public function test_apis_leaves_out_no_shows_once_the_flight_closes(): void
+    {
+        $this->actingAsRole('airline-admin');
+        $names = function () {
+            $sheet = $this->readXlsx($this->get("/api/v1/admin/flights/{$this->flight->id}/documents/apis")->assertOk()->getContent())->getSheet(0);
+
+            return collect(range(7, 12))->map(fn ($r) => (string) $sheet->getCell("C{$r}")->getValue())
+                ->filter(fn ($v) => str_contains($v, '/'))->sort()->values()->all();
+        };
+
+        // check-in is open: the child who is only booked may still come
+        $this->assertSame(['BAT/ANU', 'BAT/TUYA', 'GAN/TOMOR'], $names());
+
+        // gate closed without scanning: the checked-in adult and her infant are on board, the child did not show
+        $this->flight->update(['status' => 'gate_closed']);
+        $this->assertSame(['BAT/ANU', 'BAT/TUYA'], $names());
+
+        // the gate did scan others: checked in but not on board is a no-show
+        $this->flight->segments()->whereHas('passenger', fn ($q) => $q->where('first_name', 'TOMOR'))->update(['status' => 'boarded']);
+        $this->assertSame(['GAN/TOMOR'], $names());
+
+        // offloaded with her infant while the gate is open
+        $this->flight->update(['status' => 'checkin_open']);
+        $this->checkedIn->segments()->update(['offload_type' => 'voluntary']);
+        $this->assertSame(['GAN/TOMOR'], $names());
+    }
+
     private function readXlsx(string $content): Spreadsheet
     {
         $path = tempnam(sys_get_temp_dir(), 'xl');

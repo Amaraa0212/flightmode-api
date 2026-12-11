@@ -17,19 +17,27 @@ class PassengerReconciliation
 {
     public const RESULTS = ['flown', 'no_show', 'offloaded', 'not_boarded', 'cancelled', 'waitlisted'];
 
-    /** @return array{flight: array<string, mixed>, closed: bool, summary: array<string, array<string, int>>, rows: list<array<string, mixed>>} */
-    public function build(Flight $flight): array
+    /**
+     * @param  ?int  $agencyId  only that agency's passengers (the agency portal); there a flight nobody was scanned on at the
+     *                          gate counts the checked-in passengers as flown, like its station report
+     * @return array{flight: array<string, mixed>, closed: bool, summary: array<string, array<string, int>>, rows: list<array<string, mixed>>}
+     */
+    public function build(Flight $flight, ?int $agencyId = null): array
     {
         $flight->loadMissing(['origin', 'destination']);
         // until the gate closes, a passenger who has not boarded may still come
         $closed = in_array($flight->status, [FlightStatus::GateClosed, FlightStatus::Departed], true);
 
+        $checkedInFlew = $agencyId && $closed && ! $flight->gateScanned();
+
         // cancelled passengers are deleted but still counted as cancelled
         $segments = PassengerSegment::query()->with(['passenger' => fn ($q) => $q->withTrashed(), 'passenger.booking' => fn ($q) => $q->withTrashed(), 'passenger.booking.agency'])
             ->where('flight_id', $flight->id)
+            ->when($agencyId, fn ($q) => $q->whereHas('passenger', fn ($p) => $p->withTrashed()
+                ->whereHas('booking', fn ($b) => $b->withTrashed()->where('agency_id', $agencyId))))
             ->get();
 
-        $rows = $segments->map(fn (PassengerSegment $segment) => $this->row($segment, $closed))
+        $rows = $segments->map(fn (PassengerSegment $segment) => $this->row($segment, $closed, $checkedInFlew))
             ->sortBy([
                 fn (array $a, array $b) => array_search($a['result'], self::RESULTS, true) <=> array_search($b['result'], self::RESULTS, true),
                 fn (array $a, array $b) => strcmp($a['name'], $b['name']),
@@ -62,13 +70,13 @@ class PassengerReconciliation
     }
 
     /** @return array<string, mixed> */
-    private function row(PassengerSegment $segment, bool $closed): array
+    private function row(PassengerSegment $segment, bool $closed, bool $checkedInFlew): array
     {
         $passenger = $segment->passenger;
 
         return [
             'segment_id' => $segment->id,
-            'result' => $this->result($segment, $closed),
+            'result' => $this->result($segment, $closed, $checkedInFlew),
             'go_show' => (bool) $segment->is_go_show,
             'name' => $passenger->last_name.'/'.$passenger->first_name,
             'type' => ($passenger->type ?? PassengerType::Adult)->value,
@@ -84,14 +92,19 @@ class PassengerReconciliation
         ];
     }
 
-    private function result(PassengerSegment $segment, bool $closed): string
+    private function result(PassengerSegment $segment, bool $closed, bool $checkedInFlew): string
     {
         return match ($segment->status) {
             SegmentStatus::Boarded, SegmentStatus::Flown => 'flown',
             SegmentStatus::Cancelled => 'cancelled',
             SegmentStatus::Waitlisted => 'waitlisted',
             // checked in or only booked, never boarded
-            default => $segment->offload_type ? 'offloaded' : ($closed ? 'no_show' : 'not_boarded'),
+            default => match (true) {
+                (bool) $segment->offload_type => 'offloaded',
+                $checkedInFlew && $segment->status === SegmentStatus::CheckedIn => 'flown',
+                $closed => 'no_show',
+                default => 'not_boarded',
+            },
         };
     }
 

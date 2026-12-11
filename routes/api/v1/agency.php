@@ -40,6 +40,7 @@ Route::middleware('can:agency.portal')->group(function () {
         Route::get('reports/flights', [ReportController::class, 'flights']);
         Route::get('reports/station', [ReportController::class, 'station']);
         Route::get('reports/flights/{flight}/pnl', [ReportController::class, 'pnl']);
+        Route::get('reports/flights/{flight}/reconciliation', [ReportController::class, 'reconciliation']);
     });
 
     // prepaid balance with each airline
