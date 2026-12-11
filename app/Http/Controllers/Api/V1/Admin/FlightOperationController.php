@@ -210,7 +210,8 @@ class FlightOperationController extends Controller
         $this->access->ensureFlight($request->user(), $flight);
         $data = $request->validate(['user_ids' => ['present', 'array'], 'user_ids.*' => ['integer', 'exists:users,id']]);
 
-        $allowed = $this->assignableAgents($request->user(), $flight)->pluck('id')->all();
+        // users already on the gate may stay (a station user saving keeps the airline staff the airline put there)
+        $allowed = [...$this->assignableAgents($request->user(), $flight)->pluck('id')->all(), ...$flight->gateAgents()->pluck('users.id')->all()];
         if (array_diff($data['user_ids'], $allowed)) {
             throw ValidationException::withMessages(['user_ids' => 'Some users cannot be assigned to this flight.']);
         }
@@ -250,14 +251,17 @@ class FlightOperationController extends Controller
     private function assignableAgents(User $actor, Flight $flight)
     {
         // Airline staff of the flight's airline, and station staff of its departure airport (a station user may have
-        // no airline: they work every airline's flights there)
+        // no airline: they work every airline's flights there). A station user picks from its own station's staff only.
+        $station = fn ($q) => $q->where('airport_id', $flight->origin_airport_id)
+            ->where(fn ($a) => $a->whereNull('airline_id')->orWhere('airline_id', $flight->airline_id))
+            ->whereHas('role', fn ($r) => $r->where('scope', RoleScope::Airport->value));
+
         return User::query()->where('is_active', true)
-            ->where(fn ($q) => $q
-                ->where(fn ($q) => $q->where('airline_id', $flight->airline_id)
+            ->where(fn ($q) => $actor->isAirportUser()
+                ? $q->where($station)
+                : $q->where(fn ($q) => $q->where('airline_id', $flight->airline_id)
                     ->whereHas('role', fn ($r) => $r->where('scope', RoleScope::Airline->value)))
-                ->orWhere(fn ($q) => $q->where('airport_id', $flight->origin_airport_id)
-                    ->where(fn ($a) => $a->whereNull('airline_id')->orWhere('airline_id', $flight->airline_id))
-                    ->whereHas('role', fn ($r) => $r->where('scope', RoleScope::Airport->value))))
+                    ->orWhere($station))
             ->orderBy('name')
             ->get();
     }

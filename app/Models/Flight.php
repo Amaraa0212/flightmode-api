@@ -69,6 +69,12 @@ class Flight extends Model
         return $this->belongsTo(SeatAssignmentProfile::class);
     }
 
+    /** The gate scanned passengers on board. Airlines that do not scan leave everyone who flew "checked in". */
+    public function gateScanned(): bool
+    {
+        return $this->segments()->whereIn('status', [SegmentStatus::Boarded->value, SegmentStatus::Flown->value])->exists();
+    }
+
     public function segments(): HasMany
     {
         return $this->hasMany(PassengerSegment::class);

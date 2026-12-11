@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Enums\FlightStatus;
 use App\Enums\SegmentStatus;
 use App\Models\Country;
 use App\Models\Flight;
@@ -15,6 +16,7 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 /**
  * "List of Entry/Departure Flight and Staffs" register required by Chinese border control (APIS).
  * Layout copied from the legacy export; nationality / issuing country are converted to ISO alpha-3.
+ * No-shows and offloaded passengers are left out: the register names who is on the aircraft.
  */
 class ChinaApisExport extends TableExport
 {
@@ -29,11 +31,33 @@ class ChinaApisExport extends TableExport
 
     protected function rows(): iterable
     {
-        return PassengerSegment::query()->with('passenger')
+        $segments = PassengerSegment::query()->with('passenger')
             ->where('flight_id', $this->flight->id)
             ->whereNotIn('status', [SegmentStatus::Cancelled, SegmentStatus::Waitlisted])
-            ->get()
+            ->get();
+        $closed = in_array($this->flight->status, [FlightStatus::GateClosed, FlightStatus::Departed], true);
+        $scanned = $closed && $this->flight->gateScanned();
+
+        $travelling = $segments->filter(fn (PassengerSegment $segment) => $this->travels($segment, $closed, $scanned));
+        // an infant goes with its adult (an offloaded adult's infant is not marked as offloaded itself)
+        $adults = $travelling->pluck('passenger_id')->flip();
+
+        return $travelling
+            ->filter(fn (PassengerSegment $s) => ! $s->passenger->infant_of_passenger_id || $adults->has($s->passenger->infant_of_passenger_id))
             ->map(fn (PassengerSegment $segment) => $this->row($segment));
+    }
+
+    /**
+     * Until check-in closes everyone booked may still come. After that only checked-in passengers, and once the gate is
+     * closed only those on board — unless nobody was scanned at the gate, then the checked-in ones flew.
+     */
+    private function travels(PassengerSegment $segment, bool $closed, bool $scanned): bool
+    {
+        return match ($segment->status) {
+            SegmentStatus::Boarded, SegmentStatus::Flown => true,
+            SegmentStatus::CheckedIn => ! $segment->offload_type && ! $scanned,
+            default => ! $closed && $this->flight->status !== FlightStatus::CheckinClosed,
+        };
     }
 
     protected function headings(): array

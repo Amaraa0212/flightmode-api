@@ -79,4 +79,22 @@ class AirportAdminTest extends TestCase
 
         $this->putJson("/api/v1/admin/flights/{$flight->id}/gate-agents", ['user_ids' => [$station->id]])->assertOk();
     }
+
+    public function test_a_station_user_picks_gate_agents_from_its_station_only(): void
+    {
+        $flight = $this->makeFlight();
+        $station = $this->makeUser('station-agent', ['airline_id' => null, 'name' => 'Station agent']);
+        $airlineStaff = $this->makeUser('airline-staff', ['name' => 'Airline staff']);
+        $flight->gateAgents()->attach($airlineStaff->id);
+        $this->actingAsRole('airport-admin');
+
+        $names = collect($this->getJson("/api/v1/admin/flights/{$flight->id}/gate-agents/candidates")->assertOk()->json('data'))->pluck('name');
+        $this->assertContains($station->name, $names);
+        $this->assertNotContains($airlineStaff->name, $names);
+
+        // the airline staff already on the gate may stay; no new airline staff can be added
+        $this->putJson("/api/v1/admin/flights/{$flight->id}/gate-agents", ['user_ids' => [$airlineStaff->id, $station->id]])->assertOk();
+        $other = $this->makeUser('airline-staff');
+        $this->putJson("/api/v1/admin/flights/{$flight->id}/gate-agents", ['user_ids' => [$other->id]])->assertUnprocessable();
+    }
 }

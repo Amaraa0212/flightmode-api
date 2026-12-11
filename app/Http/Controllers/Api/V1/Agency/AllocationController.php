@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Agency;
 
 use App\Enums\FlightServiceType;
+use App\Enums\FlightStatus;
 use App\Http\Controllers\Api\V1\Admin\AllocationController as AdminAllocationController;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AllocationResource;
@@ -13,6 +14,7 @@ use App\Services\Access\AccessScope;
 use App\Services\Agency\AgencySeatService;
 use App\Services\Allocation\AllocationService;
 use App\Services\Allocation\ScheduleChanges;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -26,19 +28,33 @@ class AllocationController extends Controller
         private readonly ScheduleChanges $scheduleChanges,
     ) {}
 
-    /** ?status=active|past (active = departs more than 2 hours from now) &sort=asc|desc (by departure; upcoming first by default, past latest first). */
+    /**
+     * ?status=active|past|cancelled|changed &search= &sort=asc|desc (by departure; upcoming first by default, others latest first)
+     *   active    → departs more than 2 hours from now
+     *   past      → departed (or about to)
+     *   cancelled → the outbound or the return flight was cancelled
+     *   changed   → a schedule change since the quota was given (flights from the last 3 months on)
+     */
     public function index(Request $request): AnonymousResourceCollection
     {
-        $past = $request->input('status') === 'past';
-        $direction = in_array($request->input('sort'), ['asc', 'desc'], true) ? $request->input('sort') : ($past ? 'desc' : 'asc');
+        $status = $request->input('status');
+        $cutoff = now()->addHours(2);
+        $search = trim((string) $request->input('search'));
+        $direction = in_array($request->input('sort'), ['asc', 'desc'], true) ? $request->input('sort') : (in_array($status, ['past', 'cancelled', 'changed'], true) ? 'desc' : 'asc');
 
         $allocations = $this->access->allocations(AgencyAllocation::query(), $request->user())
             ->with(['airline', 'agency', 'cabins', 'fares.fare', 'outboundFlight.origin', 'outboundFlight.destination', 'returnFlight.origin', 'returnFlight.destination'])
             ->join('flights', 'flights.id', '=', 'agency_allocations.outbound_flight_id')
             // a raw join sees deleted flights too: their allocations have no flight to show
             ->whereNull('flights.deleted_at')
-            ->where('flights.scheduled_departure_at', $past ? '<' : '>=', now()->addHours(2))
-            ->when($past, fn ($q) => $q->where('flights.scheduled_departure_at', '>=', now()->subMonths(3)))
+            ->when(true, fn ($q) => match ($status) {
+                'past' => $q->where('flights.scheduled_departure_at', '<', $cutoff),
+                'cancelled' => $q->where(fn ($x) => $x->where('flights.status', FlightStatus::Cancelled->value)
+                    ->orWhereHas('returnFlight', fn ($r) => $r->where('status', FlightStatus::Cancelled->value))),
+                'changed' => $q->whereKey($this->changedIds($request)),
+                default => $q->where('flights.scheduled_departure_at', '>=', $cutoff),
+            })
+            ->when($search !== '', fn ($q) => $this->searchFlight($q, $search))
             ->orderBy('flights.scheduled_departure_at', $direction)
             ->select('agency_allocations.*')
             ->paginate($request->integer('per_page', 50));
@@ -48,6 +64,27 @@ class AllocationController extends Controller
             ->withScheduleChanges($changes[$a->id] ?? null));
 
         return AllocationResource::collection($allocations);
+    }
+
+    /** Quotas whose flights had a schedule change since they were given. @return list<int> */
+    private function changedIds(Request $request): array
+    {
+        $allocations = $this->access->allocations(AgencyAllocation::query(), $request->user())
+            ->whereHas('outboundFlight', fn ($q) => $q->where('scheduled_departure_at', '>=', now()->subMonths(3)))
+            ->get();
+
+        return array_keys(array_filter($this->scheduleChanges->forMany($allocations), fn ($c) => $c['changes'] !== []));
+    }
+
+    /** Every word is in the number or the route of the outbound or the return flight: "OM225", "PEK", "UBN-PEK" */
+    private function searchFlight(Builder $query, string $search): void
+    {
+        foreach (preg_split('/[\s\-→]+/u', $search, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+            $match = fn (Builder $f) => $f->where(fn ($x) => $x->where('flight_number', 'like', "%{$word}%")
+                ->orWhereHas('origin', fn ($a) => $a->where('iata_code', 'like', "%{$word}%"))
+                ->orWhereHas('destination', fn ($a) => $a->where('iata_code', 'like', "%{$word}%")));
+            $query->where(fn ($q) => $q->whereHas('outboundFlight', $match)->orWhereHas('returnFlight', $match));
+        }
     }
 
     public function show(Request $request, AgencyAllocation $allocation): AllocationResource

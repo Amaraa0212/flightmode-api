@@ -3,15 +3,19 @@
 namespace App\Http\Controllers\Api\V1\Agency;
 
 use App\Enums\SegmentStatus;
+use App\Exports\ReconciliationExport;
 use App\Http\Controllers\Controller;
 use App\Models\Flight;
 use App\Services\Access\AccessScope;
+use App\Services\Documents\PassengerReconciliation;
 use App\Services\Documents\PnlGenerator;
 use App\Services\Reports\ReportService;
+use App\Support\Spreadsheet\SpreadsheetExport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Agency portal reports on the flights the agency has quota on. Only the agency's own passengers are counted or
@@ -23,6 +27,7 @@ class ReportController extends Controller
         private readonly AccessScope $access,
         private readonly ReportService $reports,
         private readonly PnlGenerator $pnl,
+        private readonly PassengerReconciliation $reconciliation,
     ) {}
 
     /** Flights of the agency's quotas in the period (?from&to, default the last 7 and next 30 days) with its passengers */
@@ -70,6 +75,18 @@ class ReportController extends Controller
             'Content-Disposition' => 'attachment; filename="'.$file['filename'].'"',
             'Access-Control-Expose-Headers' => 'Content-Disposition',
         ]);
+    }
+
+    /** PNL report: the agency's passengers flown / no-show / go-show / offloaded. ?format=json|xlsx */
+    public function reconciliation(Request $request, Flight $flight): Response
+    {
+        $this->access->ensureFlight($request->user(), $flight);
+        $format = $request->validate(['format' => ['nullable', Rule::in(['json', 'xlsx'])]])['format'] ?? 'json';
+        $document = $this->reconciliation->build($flight, $request->user()->agency_id);
+
+        return $format === 'xlsx'
+            ? (new ReconciliationExport($document))->download("{$flight->flight_number}-{$flight->departureAt()->format('Ymd')}-pnl-report.".strtolower(SpreadsheetExport::XLSX))
+            : response()->json(['data' => $document]);
     }
 
     /** @return array{0: Carbon, 1: Carbon} */
