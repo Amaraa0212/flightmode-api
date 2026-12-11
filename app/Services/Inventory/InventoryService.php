@@ -361,12 +361,14 @@ class InventoryService
 
         $rows = [];
         foreach ($allocations as $allocation) {
+            $agencyActive = $allocation->agencyActive();
             foreach ($allocation->cabins as $cabin) {
                 $sold = $this->allocations->usedSeats($allocation, $cabin->cabin_class);
                 $rows[] = [
                     'allocation_id' => $allocation->id,
                     'agency_id' => $allocation->agency_id,
                     'agency' => $allocation->agency?->name,
+                    'agency_active' => $agencyActive,
                     'mode' => $allocation->mode,
                     'cabin_class' => $cabin->cabin_class->value,
                     'seats' => $cabin->seats,

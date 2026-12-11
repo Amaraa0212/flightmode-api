@@ -132,8 +132,8 @@ class AccessScope
      */
     public function agencyRights(AgencyAllocation $allocation): array
     {
-        $contract = DB::table('agency_airline')->where('agency_id', $allocation->agency_id)
-            ->where('airline_id', $allocation->airline_id)->where('is_active', true)->first();
+        $contract = $allocation->agencyActive() ? DB::table('agency_airline')->where('agency_id', $allocation->agency_id)
+            ->where('airline_id', $allocation->airline_id)->first() : null;
 
         return [
             'import_passengers' => (bool) ($contract->can_import_passengers ?? false),

@@ -102,6 +102,9 @@ class BookingController extends Controller
     public function issue(Request $request, Booking $booking): JsonResponse
     {
         $this->access->ensureBooking($request->user(), $booking);
+        if ($request->user()->isAgencyUser()) {
+            $booking->allocation?->assertAgencyActive();
+        }
 
         return $this->success('Tickets issued.', new BookingResource($this->bookings->issueTickets($booking, ActivityChannel::Agency)));
     }
@@ -197,6 +200,9 @@ class BookingController extends Controller
     public function import(Request $request, AgencyAllocation $allocation, PassengerImportService $importer): JsonResponse
     {
         $this->access->ensureAllocation($request->user(), $allocation);
+        if ($request->user()->isAgencyUser()) {
+            $allocation->assertAgencyActive();
+        }
         $this->access->ensureAgencyRight($request->user(), $allocation, 'import_passengers');
         $request->validate([
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:5120'],

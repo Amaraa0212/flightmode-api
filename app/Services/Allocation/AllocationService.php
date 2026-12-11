@@ -6,6 +6,7 @@ use App\Enums\CabinClass;
 use App\Enums\PassengerType;
 use App\Enums\SegmentStatus;
 use App\Exceptions\BusinessRuleException;
+use App\Models\Agency;
 use App\Models\AgencyAllocation;
 use App\Models\AgencyAllocationCabin;
 use App\Models\AgencyAllocationFare;
@@ -47,7 +48,13 @@ class AllocationService
                 throw BusinessRuleException::make('return_before_outbound', 'The return flight departs before the outbound flight.');
             }
 
-            $this->assertAgencyContracted($data['agency_id'], $data['airline_id']);
+            // an agency made inactive keeps the allocation it has: it can be changed or lowered, not given more seats
+            $keeps = $allocation?->exists && (int) $allocation->agency_id === (int) $data['agency_id']
+                && (int) $data['seats'] <= (int) $allocation->seats
+                && ($data['mode'] ?? $allocation->mode) === $allocation->mode;
+            if (! $keeps) {
+                $this->assertAgencyContracted($data['agency_id'], $data['airline_id']);
+            }
             $this->assertNotDuplicate($data, $allocation);
 
             $mode = $data['mode'] ?? $allocation?->mode ?? AgencyAllocation::FIXED;
@@ -65,7 +72,8 @@ class AllocationService
                 }
             } else {
                 // the names deadline moved later: the unsold seats taken back at the old deadline go back to the agency
-                $restore = $allocation?->released_at && $this->reopensNames($allocation, $data);
+                $restore = $allocation?->released_at && $this->reopensNames($allocation, $data)
+                    && Agency::sellsFor((int) $data['agency_id'], (int) $data['airline_id']);
                 if ($restore) {
                     $data = $this->withReleasedSeats($allocation, $data, array_filter([$outbound, $return]));
                 }
@@ -580,10 +588,7 @@ class AllocationService
 
     private function assertAgencyContracted(int $agencyId, int $airlineId): void
     {
-        $contracted = DB::table('agency_airline')->where('agency_id', $agencyId)->where('airline_id', $airlineId)
-            ->where('is_active', true)->exists();
-
-        if (! $contracted) {
+        if (! Agency::sellsFor($agencyId, $airlineId)) {
             throw BusinessRuleException::make('agency_not_contracted', 'This agency has no active contract with the airline.');
         }
     }
