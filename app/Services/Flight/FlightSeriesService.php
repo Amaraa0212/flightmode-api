@@ -114,7 +114,8 @@ class FlightSeriesService
                 $flight = $series->flights()->create($attributes + ['status' => FlightStatus::Scheduled, 'created_by' => auth()->id()]);
                 $this->applyInventoryTemplate($series, $flight);
                 $created++;
-            } elseif ($flight->status === FlightStatus::Scheduled && ! $flight->is_series_override) {
+            } elseif ($flight->status === FlightStatus::Scheduled && ! $flight->is_series_override && ! $this->handled($flight)) {
+                // a flight whose passengers are checked in or boarded, or that has bags, keeps its schedule
                 $original = $flight->getOriginal();
                 $flight->fill($attributes);
                 if ($flight->isDirty()) {
@@ -140,6 +141,11 @@ class FlightSeriesService
         }
 
         return compact('created', 'updated', 'removed', 'kept');
+    }
+
+    private function handled(Flight $flight): bool
+    {
+        return array_sum($flight->handledCounts()) > 0;
     }
 
     /** Passengers or agency quota: the flight must stay. */

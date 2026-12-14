@@ -100,6 +100,24 @@ class Flight extends Model
         return $this->belongsToMany(SeatPrice::class);
     }
 
+    /** Segment statuses of passengers the airport already handled */
+    public const HANDLED_STATUSES = ['checked_in', 'boarded', 'flown'];
+
+    /** Changing these moves the flight itself: locked once passengers are checked in, boarded or have bags */
+    public const SCHEDULE_FIELDS = [
+        'aircraft_id', 'flight_number', 'service_type', 'no_baggage_rule', 'origin_airport_id', 'destination_airport_id',
+        'scheduled_departure_at', 'scheduled_arrival_at',
+    ];
+
+    /** Passengers the airport already handled: checked in, boarded or flown, and the checked bags */
+    public function handledCounts(): array
+    {
+        return [
+            'passengers' => $this->segments()->whereIn('status', self::HANDLED_STATUSES)->count(),
+            'bags' => $this->checkedBaggage()->count(),
+        ];
+    }
+
     public function checkedBaggage(): HasMany
     {
         return $this->hasMany(CheckedBaggage::class);

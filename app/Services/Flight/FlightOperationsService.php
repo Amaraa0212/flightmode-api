@@ -43,6 +43,7 @@ class FlightOperationsService
         $this->assertCanBecomeCharter($flight, $data['service_type'] ?? null);
         $original = $flight->getOriginal();
         $flight->fill($data);
+        $this->assertScheduleEditable($flight);
         // a series flight changed by hand keeps its own schedule when the series is saved again
         if ($flight->flight_series_id && $flight->isDirty(self::SERIES_FIELDS)) {
             $flight->is_series_override = true;
@@ -91,6 +92,30 @@ class FlightOperationsService
             'body' => implode("\n", $lines),
             'created_by' => auth()->id(),
         ]);
+    }
+
+    /**
+     * Once the airport has checked in or boarded passengers, or taken bags, the schedule (times, aircraft, route, number,
+     * type) stays as it is — unless the role may change it anyway (All flights: "edit_after_checkin").
+     * Terminal and gate can always change.
+     */
+    public function assertScheduleEditable(Flight $flight): void
+    {
+        if (! $flight->exists || ! $flight->isDirty(Flight::SCHEDULE_FIELDS) || auth()->user()?->hasPermission('flights.edit_after_checkin')) {
+            return;
+        }
+
+        ['passengers' => $passengers, 'bags' => $bags] = $flight->handledCounts();
+        if ($passengers === 0 && $bags === 0) {
+            return;
+        }
+        $what = implode(' and ', array_filter([
+            $passengers ? "{$passengers} passenger(s) checked in or boarded" : null,
+            $bags ? "{$bags} bag(s) checked" : null,
+        ]));
+        throw BusinessRuleException::make('flight_schedule_locked',
+            "{$flight->flight_number} already has {$what}: its time, aircraft and route cannot be changed. Ask a user whose role may edit flights after check-in.",
+            ['passengers' => $passengers, 'bags' => $bags]);
     }
 
     /** A scheduled flight with issued tickets stays scheduled: those passengers bought published fares. */
