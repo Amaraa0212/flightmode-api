@@ -59,6 +59,9 @@ class FlightResource extends JsonResource
             'blocked_seats_count' => $this->whenCounted('seatBlocks'),
             'gate_agents' => $this->whenLoaded('gateAgents', fn () => $this->gateAgents->map->only(['id', 'name'])),
             'segments_count' => $this->whenCounted('segments'),
+            // passengers checked in / boarded and bags: the schedule is locked (All flights: edit_after_checkin)
+            'schedule_locked' => $this->when(isset($this->handled_count), fn () => $this->handled_count > 0 || $this->bags_count > 0),
+            'handled' => $this->when(isset($this->handled_count), fn () => ['passengers' => (int) $this->handled_count, 'bags' => (int) $this->bags_count]),
             // DCS departures board (Dcs\FlightController::index)
             'passenger_counts' => $this->when(isset($this->booked_count), fn () => [
                 'booked' => (int) $this->booked_count,

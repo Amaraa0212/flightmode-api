@@ -50,7 +50,9 @@ final class MenuCatalog
             ]],
             ['name' => 'Flight', 'menus' => [
                 ['name' => 'Flight schedule', 'icon' => 'CalendarClock', 'children' => [
-                    ['key' => 'flights', 'name' => 'All flights', 'path' => '/operations/flights', 'actions' => $crud],
+                    ['key' => 'flights', 'name' => 'All flights', 'path' => '/operations/flights', 'actions' => [
+                        ...$crud, 'edit_after_checkin' => 'Change the schedule after check-in / boarding / baggage',
+                    ]],
                     ['key' => 'flight_series', 'name' => 'Frequency-based flight', 'path' => '/operations/flight-series', 'actions' => $crud],
                     ['key' => 'allocations', 'name' => 'Assign quota to agency', 'path' => '/operations/allocations', 'actions' => $crud],
                 ]],

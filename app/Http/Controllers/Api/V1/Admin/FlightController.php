@@ -46,6 +46,7 @@ class FlightController extends Controller
         $flights = $this->access->flights(Flight::query(), $request->user())
             ->with(['airline', 'aircraft', 'origin', 'destination'])
             ->withCount(['segments' => fn ($q) => $q->holdingSpace()])
+            ->withCount(['segments as handled_count' => fn ($q) => $q->whereIn('status', Flight::HANDLED_STATUSES), 'checkedBaggage as bags_count'])
             ->whereBetween('scheduled_departure_at', [Carbon::parse($from)->startOfDay(), Carbon::parse($to)->endOfDay()])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('airline_id'), fn ($q) => $q->where('flights.airline_id', $request->integer('airline_id')))
@@ -211,7 +212,8 @@ class FlightController extends Controller
     {
         $this->access->ensureFlight($request->user(), $flight);
 
-        return new FlightResource($flight->load(['airline', 'aircraft', 'origin', 'destination', 'gateAgents', 'baggageRules', 'seatPrices']));
+        return new FlightResource($flight->load(['airline', 'aircraft', 'origin', 'destination', 'gateAgents', 'baggageRules', 'seatPrices'])
+            ->loadCount(['segments as handled_count' => fn ($q) => $q->whereIn('status', Flight::HANDLED_STATUSES), 'checkedBaggage as bags_count']));
     }
 
     public function update(FlightRequest $request, Flight $flight): JsonResponse
