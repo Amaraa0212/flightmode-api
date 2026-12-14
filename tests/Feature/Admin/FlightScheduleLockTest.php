@@ -109,4 +109,26 @@ class FlightScheduleLockTest extends TestCase
 
         $this->assertTrue($flight->fresh()->scheduled_departure_at->eq($before));
     }
+
+    public function test_check_in_opened_by_mistake_goes_back_to_scheduled(): void
+    {
+        $status = fn (string $action) => $this->postJson("/api/v1/admin/flights/{$this->flight->id}/status", ['action' => $action]);
+        $this->actingAsRole('airline-staff');
+        $status('open_checkin')->assertOk();
+        // airline staff may open, not revert
+        $status('back_to_scheduled')->assertForbidden();
+
+        $this->actingAsRole('airline-admin');
+        $status('back_to_scheduled')->assertOk()->assertJsonPath('data.status', 'scheduled');
+        $status('back_to_scheduled')->assertStatus(422);
+
+        // closed as well, while nobody is checked in
+        $this->flight->update(['status' => 'checkin_closed']);
+        $status('back_to_scheduled')->assertOk();
+
+        $this->flight->update(['status' => 'checkin_open']);
+        $this->segment->update(['status' => 'checked_in']);
+        $status('back_to_scheduled')->assertStatus(422)->assertJsonFragment(['code' => 'flight_has_checkins']);
+        $this->assertSame('checkin_open', $this->flight->fresh()->status->value);
+    }
 }
