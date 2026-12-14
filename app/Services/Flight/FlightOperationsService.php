@@ -228,6 +228,30 @@ class FlightOperationsService
         return $this->transition($flight, $to, 'flight.reopened', ActivityChannel::Admin);
     }
 
+    /**
+     * Check-in opened by mistake: the flight goes back to "scheduled" (agencies can book again, the counter opens
+     * later). Only while nobody is checked in or boarded and no bag was taken.
+     */
+    public function backToScheduled(Flight $flight): Flight
+    {
+        if (! in_array($flight->status, [FlightStatus::CheckinOpen, FlightStatus::CheckinClosed, FlightStatus::GateClosed], true)) {
+            throw BusinessRuleException::make('cannot_revert', 'Only a flight whose check-in was opened or closed can go back to scheduled.');
+        }
+        ['passengers' => $passengers, 'bags' => $bags] = $flight->handledCounts();
+        if ($passengers || $bags) {
+            $what = implode(' and ', array_filter([
+                $passengers ? "{$passengers} passenger(s) checked in or boarded" : null,
+                $bags ? "{$bags} bag(s) checked" : null,
+            ]));
+            throw BusinessRuleException::make('flight_has_checkins',
+                "{$flight->flight_number} already has {$what}: offload them first, or reopen check-in instead.",
+                ['passengers' => $passengers, 'bags' => $bags]);
+        }
+        $flight->status_reason = null;
+
+        return $this->transition($flight, FlightStatus::Scheduled, 'flight.back_to_scheduled', ActivityChannel::Admin);
+    }
+
     public function setGate(Flight $flight, ?string $gate): Flight
     {
         return $this->update($flight, ['gate' => $gate]);

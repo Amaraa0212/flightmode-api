@@ -154,7 +154,7 @@ class FlightOperationController extends Controller
     {
         $this->access->ensureFlight($request->user(), $flight);
         $data = $request->validate([
-            'action' => ['required', Rule::in(['open_checkin', 'close_checkin', 'close_gate', 'depart', 'cancel', 'reopen'])],
+            'action' => ['required', Rule::in(['open_checkin', 'close_checkin', 'close_gate', 'depart', 'cancel', 'reopen', 'back_to_scheduled'])],
             'close_online' => ['boolean'],
             'off_block_at' => ['required_if:action,depart', 'nullable', 'date'],
             'takeoff_at' => ['required_if:action,depart', 'nullable', 'date'],
@@ -166,7 +166,7 @@ class FlightOperationController extends Controller
         $permission = match ($data['action']) {
             'close_checkin', 'close_gate', 'depart' => 'flight_manager.close',
             'cancel' => 'flight_manager.cancel',
-            'reopen' => 'flight_manager.reopen',
+            'reopen', 'back_to_scheduled' => 'flight_manager.reopen',
             default => 'flight_manager.update',
         };
         if (! $request->user()->hasPermission($permission)) {
@@ -183,6 +183,7 @@ class FlightOperationController extends Controller
                 $utc($data['estimated_arrival_at'] ?? null), $data['reason'] ?? null),
             'cancel' => $this->operations->cancel($flight, $data['reason']),
             'reopen' => $this->operations->reopen($flight),
+            'back_to_scheduled' => $this->operations->backToScheduled($flight),
         };
 
         return $this->success('Flight status changed.', new FlightResource($flight->load(['origin', 'destination'])));
