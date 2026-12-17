@@ -34,6 +34,9 @@ class AllocationController extends Controller
      *   past      → departed (or about to)
      *   cancelled → the outbound or the return flight was cancelled
      *   changed   → a schedule change since the quota was given (flights from the last 3 months on)
+     * ?period=week|month|all — departures within 7 / 31 days of now, on the tab's side (upcoming: ahead, departed:
+     *   back, cancelled / changed: both). Without it every quota (the partner API).
+     * ?route=UBN-PEK (or route[]=…) — the outbound or the return flight flies that route.
      */
     public function index(Request $request): AnonymousResourceCollection
     {
@@ -55,6 +58,14 @@ class AllocationController extends Controller
                 default => $q->where('flights.scheduled_departure_at', '>=', $cutoff),
             })
             ->when($search !== '', fn ($q) => $this->searchFlight($q, $search))
+            ->when($this->period($request), fn ($q, int $days) => $q->whereBetween('flights.scheduled_departure_at', match ($status) {
+                'past' => [now()->subDays($days), $cutoff],
+                'cancelled', 'changed' => [now()->subDays($days), now()->addDays($days)],
+                default => [$cutoff, now()->addDays($days)],
+            }))
+            ->when($this->routeFilter($request), fn ($q, array $routes) => $q->where(fn ($x) => $x
+                ->whereHas('outboundFlight', fn ($f) => $this->onRoutes($f, $routes))
+                ->orWhereHas('returnFlight', fn ($f) => $this->onRoutes($f, $routes))))
             ->orderBy('flights.scheduled_departure_at', $direction)
             ->select('agency_allocations.*')
             ->paginate($request->integer('per_page', 50));
@@ -64,6 +75,51 @@ class AllocationController extends Controller
             ->withScheduleChanges($changes[$a->id] ?? null));
 
         return AllocationResource::collection($allocations);
+    }
+
+    /** Routes of the agency's quotas (outbound and return), for the route filter: ["UBN-OTK", "OTK-UBN"] */
+    public function routes(Request $request): JsonResponse
+    {
+        $routes = $this->access->allocations(AgencyAllocation::query(), $request->user())
+            ->with(['outboundFlight.origin', 'outboundFlight.destination', 'returnFlight.origin', 'returnFlight.destination'])
+            ->whereHas('outboundFlight', fn ($q) => $q->where('scheduled_departure_at', '>=', now()->subYear()))
+            ->get()
+            ->flatMap(fn (AgencyAllocation $a) => [$a->outboundFlight, $a->returnFlight])
+            ->filter()
+            ->map(fn ($f) => $f->origin?->iata_code.'-'.$f->destination?->iata_code)
+            ->unique()->sort()->values();
+
+        return response()->json(['data' => $routes]);
+    }
+
+    /** Days of the period window, or null for all */
+    private function period(Request $request): ?int
+    {
+        return match ($request->input('period')) {
+            'week' => 7,
+            'month' => 31,
+            default => null,
+        };
+    }
+
+    /** @return list<array{0: string, 1: string}> origin and destination IATA codes */
+    private function routeFilter(Request $request): array
+    {
+        return collect((array) $request->input('route', []))
+            ->map(fn ($r) => explode('-', strtoupper(trim((string) $r))))
+            ->filter(fn ($p) => count($p) === 2 && $p[0] !== '' && $p[1] !== '')
+            ->values()->all();
+    }
+
+    /** @param list<array{0: string, 1: string}> $routes */
+    private function onRoutes(Builder $flight, array $routes): void
+    {
+        $flight->where(function ($any) use ($routes) {
+            foreach ($routes as [$from, $to]) {
+                $any->orWhere(fn ($r) => $r->whereHas('origin', fn ($a) => $a->where('iata_code', $from))
+                    ->whereHas('destination', fn ($a) => $a->where('iata_code', $to)));
+            }
+        });
     }
 
     /** Quotas whose flights had a schedule change since they were given. @return list<int> */

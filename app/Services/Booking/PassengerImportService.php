@@ -131,7 +131,8 @@ class PassengerImportService
      * Oyu Tolgoi transport report (agencies with import_format = ot): one booking per worker. OT sends the whole list
      * again when it changes, so a worker already on the allocation (same SAP number, or same name without one) is
      * kept as is — seat and check-in stay. With $sync the workers no longer in the file are cancelled.
-     * Past the allocation's seats the bookings are waitlisted, in file order.
+     * Past the allocation's (or the aircraft's) seats the new workers are waitlisted, in file order — on any quota,
+     * not only those the airline made a waitlist quota.
      *
      * @return array{created: int, kept: int, cancelled: int, waitlisted: int, bookings: array<int, string>}
      */
@@ -181,9 +182,6 @@ class PassengerImportService
                 }
             }
 
-            $this->assertRoomForOt($allocation, $return, $rows->count(),
-                $rows->reject(fn ($row) => $existing->has($this->otKey($row['person_code'], $row['first_name'], $row['last_name'])))->count());
-
             $pnrs = [];
             $created = $kept = $waitlisted = 0;
             foreach ($rows as $line => $row) {
@@ -193,7 +191,7 @@ class PassengerImportService
                     continue;
                 }
                 try {
-                    $booking = $this->bookings->create([
+                    $booking = $this->bookings->waitlistingWhenFull(fn () => $this->bookings->create([
                         'allocation_id' => $allocation->id,
                         'return_allocation_id' => $return?->id,
                         'passengers' => [[
@@ -204,7 +202,7 @@ class PassengerImportService
                             'phone' => $row['phone'],
                             'cabin_class' => $this->otCabin($allocation, $return)->value,
                         ]],
-                    ], $actor, BookingSource::Import);
+                    ], $actor, BookingSource::Import));
                 } catch (BusinessRuleException $e) {
                     throw BusinessRuleException::make($e->errorCode, "Row {$line}: ".$e->getMessage(), $e->context);
                 }
@@ -216,34 +214,6 @@ class PassengerImportService
 
             return ['created' => $created, 'kept' => $kept, 'cancelled' => $cancelled, 'waitlisted' => $waitlisted, 'bookings' => $pnrs];
         });
-    }
-
-    /**
-     * Says up front how many seats are missing, instead of failing on the first row past the room. A quota that
-     * waitlists takes everyone (the rest are waitlisted in file order). OT workers fly in any cabin, so every cabin
-     * of the quota counts.
-     */
-    private function assertRoomForOt(AgencyAllocation $allocation, ?AgencyAllocation $return, int $inFile, int $new): void
-    {
-        foreach (array_filter([$allocation, $return]) as $quota) {
-            if ($quota->is_waitlist) {
-                continue;
-            }
-            $free = $this->otFree($quota, $this->otCabins($allocation, $return));
-            if ($new <= $free) {
-                continue;
-            }
-
-            $flight = $quota->outboundFlight?->flight_number;
-            $why = $quota->isPool()
-                ? "the rest of flight {$flight}'s seats are sold or in other agencies' fixed quotas"
-                : "the quota has {$quota->seats} seat(s)";
-            throw BusinessRuleException::make('import_no_room',
-                "Only {$free} seat(s) are free for this quota on {$flight} ({$why}), but the file adds {$new} new passenger(s)"
-                .($new < $inFile ? ' ('.($inFile - $new).' already on the quota)' : '')
-                .'. Nothing was imported: ask the airline for more seats or for a waitlist on the quota.',
-                ['free' => $free, 'new' => $new, 'in_file' => $inFile, 'flight' => $flight]);
-        }
     }
 
     /**
@@ -259,18 +229,7 @@ class PassengerImportService
         return array_values(array_filter($order, fn ($c) => $has($allocation, $c) && (! $return || $has($return, $c))));
     }
 
-    /** Seats a quota can still take over the given cabins, held to its overall limit */
-    private function otFree(AgencyAllocation $quota, array $cabins): int
-    {
-        $free = array_sum(array_map(fn ($c) => $this->allocations->freeToTake($quota, $c), $cabins));
-        if (! $quota->isPool() || $quota->seats > 0) {
-            $free = min($free, $quota->seats - $this->allocations->usedSeats($quota) - $this->allocations->heldSeats($quota));
-        }
-
-        return max(0, $free);
-    }
-
-    /** The first cabin with room on the quota (and its return), economy first; economy when all are full (waitlist) */
+    /** The first cabin with room on the quota (and its return), economy first; the first one when all are full (waitlist) */
     private function otCabin(AgencyAllocation $allocation, ?AgencyAllocation $return): CabinClass
     {
         foreach ($this->otCabins($allocation, $return) as $cabin) {
@@ -279,7 +238,8 @@ class PassengerImportService
             }
         }
 
-        return CabinClass::Economy;
+        // all full: waitlisted in a cabin the quotas sell
+        return $this->otCabins($allocation, $return)[0] ?? CabinClass::Economy;
     }
 
     /** One worker: the SAP number, or the name when the report has none (e.g. a local citizen) */

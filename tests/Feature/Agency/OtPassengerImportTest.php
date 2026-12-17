@@ -125,22 +125,36 @@ class OtPassengerImportTest extends TestCase
         $this->assertSame('waitlisted', Passenger::query()->where('person_code', '4')->sole()->booking->status->value);
     }
 
-    public function test_a_quota_without_room_is_refused_up_front(): void
+    public function test_past_a_quota_without_waitlist_the_rest_are_waitlisted_too(): void
     {
-        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. C Three', '3'], ['Mr. D Four', '4']]))
-            ->assertStatus(422)->assertJsonPath('code', 'import_no_room')
-            ->assertJsonPath('context.free', 3)->assertJsonPath('context.new', 4);
-        $this->assertSame(0, Passenger::query()->count());
+        // the airline did not make it a waitlist quota: OT workers past its seats still go on the waitlist
+        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. C Three', '3'], ['Mr. D Four', '4'], ['Mr. E Five', '5']]))
+            ->assertCreated()->assertJsonPath('data.created', 5)->assertJsonPath('data.waitlisted', 2);
+        $statuses = Passenger::query()->orderBy('person_code')->get()->map(fn ($p) => $p->booking->status->value)->all();
+        $this->assertSame(['confirmed', 'confirmed', 'confirmed', 'waitlisted', 'waitlisted'], $statuses);
 
-        // workers already on the quota need no new seat; a dropped one frees its seat (sync)
-        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. C Three', '3']]))->assertCreated();
-        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. D Four', '4']]), replace: true)
-            ->assertCreated()->assertJsonPath('data.created', 1)->assertJsonPath('data.cancelled', 1);
-        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. D Four', '4'], ['Mr. E Five', '5']]))
-            ->assertStatus(422)->assertJsonPath('context.free', 0)->assertJsonPath('context.new', 1)->assertJsonPath('context.in_file', 4);
+        // waitlisted workers hold no seat: the quota still counts 3
+        $this->assertSame(3, app(AllocationService::class)->usedSeats($this->allocation->refresh()));
+
+        // a worker dropped from the list (sync) frees a seat; the waitlisted ones stay waitlisted, in place
+        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. D Four', '4'], ['Mr. E Five', '5']]), replace: true)
+            ->assertCreated()->assertJsonPath('data.created', 0)->assertJsonPath('data.kept', 4)->assertJsonPath('data.cancelled', 1);
     }
 
-    public function test_a_pool_quota_counts_the_seats_other_agencies_hold(): void
+    public function test_a_booking_request_cannot_ask_for_the_waitlist_on_a_full_quota(): void
+    {
+        $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. C Three', '3']]))->assertCreated();
+
+        $this->postJson('/api/v1/agency/bookings', [
+            'allocation_id' => $this->allocation->id,
+            'waitlist' => true,
+            'contact_phone' => '99112233',
+            'passengers' => [['first_name' => 'EXTRA', 'last_name' => 'ONE', 'gender' => 'M', 'cabin_class' => 'Y']],
+        ])->assertStatus(422)->assertJsonPath('code', 'cabin_full');
+        $this->assertSame(3, Passenger::query()->count());
+    }
+
+    public function test_a_pool_quota_waitlists_past_the_seats_other_agencies_hold(): void
     {
         // another agency's fixed quota takes every economy seat of the flight but 2
         $flight = $this->makeFlight(now()->addDays(5), ['destination_airport_id' => $this->allocation->outboundFlight->destination_airport_id]);
@@ -151,8 +165,8 @@ class OtPassengerImportTest extends TestCase
         $this->allocation = $this->makeAllocation($flight, seats: 0, cabins: ['Y' => 0], extra: ['mode' => AgencyAllocation::POOL]);
 
         $this->upload($this->report([['Mr. A One', '1'], ['Mr. B Two', '2'], ['Mr. C Three', '3']]))
-            ->assertStatus(422)->assertJsonPath('code', 'import_no_room')->assertJsonPath('context.free', 2)
-            ->assertJsonPath('message', fn (string $m) => str_contains($m, "other agencies' fixed quotas"));
+            ->assertCreated()->assertJsonPath('data.created', 3)->assertJsonPath('data.waitlisted', 1);
+        $this->assertSame('waitlisted', Passenger::query()->where('person_code', '3')->sole()->booking->status->value);
     }
 
     public function test_ot_workers_fill_the_other_cabins_once_economy_is_full(): void
