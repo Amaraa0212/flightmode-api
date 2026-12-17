@@ -42,6 +42,9 @@ class BookingService
     /** While creating a booking sent with waitlist: false — a full allocation refuses instead of waitlisting */
     private bool $refuseWaitlist = false;
 
+    /** Set by the OT import: a full allocation waitlists the passenger even when the airline did not make it a waitlist quota */
+    private bool $waitlistWhenFull = false;
+
     /** While creating an open-jaw charter trip: nothing is priced or charged (charters are paid by contract) */
     private bool $freeOfCharge = false;
 
@@ -83,6 +86,25 @@ class BookingService
         } finally {
             $this->deferTickets = false;
             $this->refuseWaitlist = false;
+        }
+    }
+
+    /**
+     * Runs $create with full allocations waitlisting instead of refusing. Only for internal callers (the OT import):
+     * the waitlist flag of a booking request can never turn this on.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $create
+     * @return T
+     */
+    public function waitlistingWhenFull(callable $create): mixed
+    {
+        $this->waitlistWhenFull = true;
+        try {
+            return $create();
+        } finally {
+            $this->waitlistWhenFull = false;
         }
     }
 
@@ -666,7 +688,7 @@ class BookingService
                     ? $this->allocations->assertCanTake($alloc, $cabin, $bucket, null, $hold)
                     : $this->allocations->assertCanTake($alloc, $cabin, $returnBucket);
             } catch (BusinessRuleException $e) {
-                if (! $alloc->is_waitlist || $this->refuseWaitlist) {
+                if ((! $alloc->is_waitlist && ! $this->waitlistWhenFull) || $this->refuseWaitlist) {
                     throw $e;
                 }
                 $waitlisted = true;
@@ -684,11 +706,11 @@ class BookingService
         if (! $goShow && ! $hold) {
             if ($allocation?->isPool()) {
                 $own = $flights->whereIn('id', $allocation->flightIds());
-                $waitlisted = $this->assertInventory($own, $cabin, $directFare ?? $bucket?->fare, $allocation->is_waitlist) || $waitlisted;
+                $waitlisted = $this->assertInventory($own, $cabin, $directFare ?? $bucket?->fare, $allocation->is_waitlist || $this->waitlistWhenFull) || $waitlisted;
             }
             if ($returnAllocation?->isPool()) {
                 $own = $flights->where('id', $returnAllocation->outbound_flight_id);
-                $waitlisted = $this->assertInventory($own, $cabin, $returnFare ?? $returnBucket?->fare, $returnAllocation->is_waitlist) || $waitlisted;
+                $waitlisted = $this->assertInventory($own, $cabin, $returnFare ?? $returnBucket?->fare, $returnAllocation->is_waitlist || $this->waitlistWhenFull) || $waitlisted;
             }
         }
 

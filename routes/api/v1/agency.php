@@ -18,6 +18,7 @@ Route::middleware('can:agency.portal')->group(function () {
     Route::get('conditions', [ConditionsController::class, 'show'])->middleware('perm:agency_conditions.view');
     Route::put('conditions', [ConditionsController::class, 'update'])->middleware('perm:agency_conditions.update');
     Route::get('allocations', [AllocationController::class, 'index']);
+    Route::get('allocations/routes', [AllocationController::class, 'routes']);
     Route::get('allocations/{allocation}', [AllocationController::class, 'show']);
     Route::post('allocations/{allocation}/schedule-changes/seen', [AllocationController::class, 'scheduleChangesSeen']);
     Route::get('allocations/{allocation}/passengers', [AllocationController::class, 'passengers']);
