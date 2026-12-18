@@ -994,7 +994,9 @@ class BookingService
         foreach ($segments->values() as $index => $segment) {
             $price = $index === 0 ? ($bucket?->priceFor($type) ?? $directFare?->priceFor($type)) : null;
             $segment->update(array_filter([
+                // a sale-side cabin change: the ticket is for the new cabin too
                 'cabin_class' => $cabin,
+                'ticketed_cabin_class' => $cabin,
                 'agency_allocation_fare_id' => $bucket?->id,
                 'fare_id' => $bucket?->fare_id ?? $directFare?->id ?? $segment->fare_id,
                 'fare_class' => $bucket?->fareClass() ?? $directFare?->fare_class ?? $segment->fare_class,
@@ -1004,7 +1006,7 @@ class BookingService
         }
 
         if ($passenger->infant) {
-            PassengerSegment::query()->where('passenger_id', $passenger->infant->id)->update(['cabin_class' => $cabin->value]);
+            PassengerSegment::query()->where('passenger_id', $passenger->infant->id)->update(['cabin_class' => $cabin->value, 'ticketed_cabin_class' => $cabin->value]);
         }
     }
 

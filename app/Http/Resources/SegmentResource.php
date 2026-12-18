@@ -19,6 +19,8 @@ class SegmentResource extends JsonResource
             'flight' => new FlightResource($this->whenLoaded('flight')),
             'segment_no' => $this->segment_no,
             'cabin_class' => $this->cabin_class->value,
+            // the cabin paid for: differs from cabin_class when the seat is in another cabin
+            'ticketed_cabin_class' => $this->ticketedCabin()->value,
             'fare_class' => $this->fare_class,
             'fare_id' => $this->fare_id,
             'agency_allocation_fare_id' => $this->agency_allocation_fare_id,
