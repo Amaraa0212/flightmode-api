@@ -488,10 +488,10 @@ class AllocationService
             throw BusinessRuleException::make('cabin_not_in_allocation', "This allocation does not sell cabin {$cabin->value}.");
         }
         if ($row->seats > 0 && $this->usedSeats($allocation, $cabin, $exceptPassengerId) + $this->heldSeats($allocation, $cabin, null, $hold?->id) >= $row->seats) {
-            throw BusinessRuleException::make('cabin_full', "Cabin {$cabin->value} of this allocation is full.");
+            throw $this->quotaFull('cabin_full', $allocation, $row->seats, $cabin);
         }
         if ($allocation->seats > 0 && $this->usedSeats($allocation, null, $exceptPassengerId) + $this->heldSeats($allocation, null, null, $hold?->id) >= $allocation->seats) {
-            throw BusinessRuleException::make('allocation_full', 'This allocation is full.');
+            throw $this->quotaFull('allocation_full', $allocation, $allocation->seats);
         }
         if ($this->poolRoom($allocation, $cabin, $exceptPassengerId, $hold?->id) < 1) {
             throw BusinessRuleException::make('flight_full', "No seat left for sale in cabin {$cabin->value} of this flight.");
@@ -503,12 +503,27 @@ class AllocationService
         $cabinSeats = (int) $allocation->cabins->firstWhere('cabin_class', $cabin)?->seats;
         $heldInCabin = $this->heldSeats($allocation, $cabin, null, $hold?->id);
         if ($this->usedSeats($allocation, $cabin, $exceptPassengerId) + $heldInCabin >= $cabinSeats) {
-            throw BusinessRuleException::make('cabin_full', "Cabin {$cabin->value} of this allocation is full.");
+            throw $this->quotaFull('cabin_full', $allocation, $cabinSeats, $cabin);
         }
 
         if ($this->usedSeats($allocation, null, $exceptPassengerId) + $this->heldSeats($allocation, null, null, $hold?->id) >= $allocation->seats) {
-            throw BusinessRuleException::make('allocation_full', 'This allocation is full.');
+            throw $this->quotaFull('allocation_full', $allocation, $allocation->seats);
         }
+    }
+
+    /**
+     * The agency's own quota is used up (the aircraft may still have seats): says which flight, how many seats were
+     * given, and that the airline gives more.
+     */
+    private function quotaFull(string $code, AgencyAllocation $allocation, int $given, ?CabinClass $cabin = null): BusinessRuleException
+    {
+        $flight = $allocation->loadMissing('outboundFlight')->outboundFlight?->flight_number;
+        $what = $cabin ? "cabin {$cabin->value} seats" : 'seats';
+        $on = $flight ? " on {$flight}" : '';
+
+        return BusinessRuleException::make($code,
+            "Your quota{$on} is full: all {$given} {$what} given to you are used (sold or held). The aircraft may still have free seats, but they are not in your quota — ask the airline for more seats.",
+            ['flight' => $flight, 'seats' => $given, 'cabin' => $cabin?->value]);
     }
 
     /**

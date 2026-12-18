@@ -26,7 +26,10 @@ class CheckinController extends Controller
     {
         $this->access->ensureFlight($request->user(), $segment->flight);
         $this->checkin->assertCounterOpen($segment->flight);
-        $data = $request->validate(['seat_number' => ['nullable', 'string', 'max:4']]);
+        $data = $request->validate(['seat_number' => ['nullable', 'string', 'max:4'], 'confirm_downgrade' => ['sometimes', 'boolean']]);
+        if (! $request->boolean('confirm_downgrade')) {
+            $this->checkin->assertNotDowngraded($segment, $data['seat_number'] ?? null);
+        }
 
         $firstCheckin = $segment->status === SegmentStatus::Booked;
         $segment = $this->checkin->checkIn($segment, $data['seat_number'] ?? null, CheckinChannel::Dcs);
@@ -52,7 +55,10 @@ class CheckinController extends Controller
     {
         $this->access->ensureFlight($request->user(), $segment->flight);
         $this->checkin->assertCounterOpen($segment->flight);
-        $data = $request->validate(['seat_number' => ['present', 'nullable', 'string', 'max:4']]);
+        $data = $request->validate(['seat_number' => ['present', 'nullable', 'string', 'max:4'], 'confirm_downgrade' => ['sometimes', 'boolean']]);
+        if (! $request->boolean('confirm_downgrade')) {
+            $this->checkin->assertNotDowngraded($segment, $data['seat_number']);
+        }
 
         $segment = $this->checkin->holdSeat($segment, $data['seat_number']);
 

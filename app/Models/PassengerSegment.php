@@ -23,6 +23,7 @@ class PassengerSegment extends Model
     {
         return [
             'cabin_class' => CabinClass::class,
+            'ticketed_cabin_class' => CabinClass::class,
             'status' => SegmentStatus::class,
             'checkin_channel' => CheckinChannel::class,
             'is_go_show' => 'boolean',
@@ -33,6 +34,20 @@ class PassengerSegment extends Model
             'boarding_pass_printed_at' => 'datetime',
             'boarded_at' => 'datetime',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // the cabin sold; a seat in another cabin later moves only cabin_class
+        static::creating(function (self $segment) {
+            $segment->ticketed_cabin_class ??= $segment->cabin_class;
+        });
+    }
+
+    /** The cabin the passenger paid for (rows from before the column: the current cabin) */
+    public function ticketedCabin(): CabinClass
+    {
+        return $this->ticketed_cabin_class ?? $this->cabin_class;
     }
 
     public function passenger(): BelongsTo

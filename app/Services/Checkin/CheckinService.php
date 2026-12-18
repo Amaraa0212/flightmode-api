@@ -4,6 +4,7 @@ namespace App\Services\Checkin;
 
 use App\Enums\ActivityChannel;
 use App\Enums\BookingStatus;
+use App\Enums\CabinClass;
 use App\Enums\CheckinChannel;
 use App\Enums\FlightStatus;
 use App\Enums\SegmentStatus;
@@ -311,6 +312,28 @@ class CheckinService
 
             return $segment->refresh();
         });
+    }
+
+    /**
+     * The counter must confirm a seat in a lower cabin than the ticket (a C or W passenger on a Y seat): unasked,
+     * the passenger would just be moved to economy.
+     */
+    public function assertNotDowngraded(PassengerSegment $segment, ?string $seatNumber): void
+    {
+        if (! $seatNumber) {
+            return;
+        }
+        $cabin = AircraftSeat::query()->where('aircraft_id', $segment->flight->aircraft_id)
+            ->where('seat_number', strtoupper($seatNumber))->value('cabin_class');
+        $seatCabin = $cabin instanceof CabinClass ? $cabin : CabinClass::tryFrom((string) $cabin);
+        $ticketed = $segment->ticketedCabin();
+        if (! $seatCabin || $seatCabin->rank() >= $ticketed->rank()) {
+            return;
+        }
+
+        throw BusinessRuleException::make('seat_downgrade',
+            "The ticket is {$ticketed->label()}, seat ".strtoupper($seatNumber)." is {$seatCabin->label()}. Confirm to seat the passenger in the lower cabin.",
+            ['ticketed_cabin' => $ticketed->value, 'seat_cabin' => $seatCabin->value, 'seat_number' => strtoupper($seatNumber)]);
     }
 
     private function requestedSeat(Flight $flight, PassengerSegment $segment, string $seatNumber): AircraftSeat

@@ -19,6 +19,17 @@ enum CabinClass: string
         };
     }
 
+    /** F 4 … Y 1: a lower rank is a lower cabin */
+    public function rank(): int
+    {
+        return match ($this) {
+            self::First => 4,
+            self::Business => 3,
+            self::PremiumEconomy => 2,
+            self::Economy => 1,
+        };
+    }
+
     /** @return list<string> */
     public static function values(): array
     {

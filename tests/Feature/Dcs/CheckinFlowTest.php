@@ -78,6 +78,37 @@ class CheckinFlowTest extends TestCase
         $this->assertSame(SegmentStatus::Booked, $segment->fresh()->status);
     }
 
+    public function test_a_seat_in_a_lower_cabin_than_the_ticket_needs_a_confirm(): void
+    {
+        $segment = $this->book(['cabin_class' => 'C']);
+        $held = $this->book(['cabin_class' => 'C']);
+        $this->actingAsRole('station-agent');
+        $this->postJson("/api/v1/dcs/flights/{$this->flight->id}/open")->assertOk();
+
+        // a C ticket on a Y seat: asked first, nothing changes
+        $this->postJson("/api/v1/dcs/segments/{$segment->id}/check-in", ['seat_number' => '10F'])
+            ->assertStatus(422)->assertJsonPath('code', 'seat_downgrade')
+            ->assertJsonPath('context.ticketed_cabin', 'C')->assertJsonPath('context.seat_cabin', 'Y');
+        $this->assertSame(SegmentStatus::Booked, $segment->fresh()->status);
+
+        // confirmed: seated in Y, the ticket stays C
+        $this->postJson("/api/v1/dcs/segments/{$segment->id}/check-in", ['seat_number' => '10F', 'confirm_downgrade' => true])
+            ->assertOk()->assertJsonPath('data.cabin_class', 'Y')->assertJsonPath('data.ticketed_cabin_class', 'C');
+
+        // still a downgrade for the next Y seat; back in C needs no confirm
+        $this->postJson("/api/v1/dcs/segments/{$segment->id}/check-in", ['seat_number' => '10E'])
+            ->assertStatus(422)->assertJsonPath('code', 'seat_downgrade');
+        $this->postJson("/api/v1/dcs/segments/{$segment->id}/check-in", ['seat_number' => '1A'])
+            ->assertOk()->assertJsonPath('data.cabin_class', 'C');
+
+        // holding a seat asks the same
+        $this->putJson("/api/v1/dcs/segments/{$held->id}/seat", ['seat_number' => '9A'])
+            ->assertStatus(422)->assertJsonPath('code', 'seat_downgrade');
+        $this->putJson("/api/v1/dcs/segments/{$held->id}/seat", ['seat_number' => '9A', 'confirm_downgrade' => true])
+            ->assertOk()->assertJsonPath('data.seat_number', '9A');
+        $this->assertSame('C', $held->fresh()->ticketed_cabin_class->value);
+    }
+
     public function test_a_seat_is_held_without_check_in_and_the_check_in_takes_it(): void
     {
         $segment = $this->book();
