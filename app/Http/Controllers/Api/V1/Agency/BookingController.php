@@ -11,10 +11,12 @@ use App\Http\Requests\Shared\StoreBookingRequest;
 use App\Http\Requests\Shared\UpdatePassengerRequest;
 use App\Http\Resources\BookingResource;
 use App\Http\Resources\PassengerResource;
+use App\Http\Resources\SegmentResource;
 use App\Models\AgencyAllocation;
 use App\Models\AgencyHold;
 use App\Models\Booking;
 use App\Models\Passenger;
+use App\Models\PassengerSegment;
 use App\Services\Access\AccessScope;
 use App\Services\Booking\BookingService;
 use App\Services\Booking\PassengerImportService;
@@ -135,6 +137,19 @@ class BookingController extends Controller
         $this->bookings->cancelPassenger($passenger, $this->channel($request));
 
         return $this->deleted('Passenger cancelled.');
+    }
+
+    /** Cancel one flight of the passenger (the return of a round trip), while that flight's quota takes names */
+    public function cancelSegment(Request $request, PassengerSegment $segment): JsonResponse
+    {
+        $this->ensureOwn($request, $segment->passenger);
+        $allocation = $segment->allocation ?? $segment->passenger->booking->allocation;
+        if ($allocation && ! $allocation->isOpenForNames()) {
+            throw ValidationException::withMessages(['segment' => $allocation->namesClosedMessage().' Contact the airline.']);
+        }
+        $segment = $this->bookings->cancelSegment($segment, $this->channel($request));
+
+        return $this->success("{$segment->flight->flight_number} cancelled for the passenger.", new SegmentResource($segment));
     }
 
     public function eticket(Request $request, Passenger $passenger): Response
