@@ -176,6 +176,7 @@ Route::middleware('perm:bookings.update')->group(function () {
     Route::post('segments/{segment}/rebook', [Admin\BookingController::class, 'rebook']);
 });
 Route::delete('passengers/{passenger}', [Admin\PassengerController::class, 'destroy'])->middleware('perm:bookings.delete');
+Route::delete('segments/{segment}', [Admin\PassengerController::class, 'cancelSegment'])->middleware('perm:bookings.delete');
 
 // Documents & reports
 Route::middleware('perm:manifest.view,pnl_report.view')->group(function () {

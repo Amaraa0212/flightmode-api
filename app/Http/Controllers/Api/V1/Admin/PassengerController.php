@@ -7,8 +7,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Shared\UpdatePassengerRequest;
 use App\Http\Resources\ActivityLogResource;
 use App\Http\Resources\PassengerResource;
+use App\Http\Resources\SegmentResource;
 use App\Models\ActivityLog;
 use App\Models\Passenger;
+use App\Models\PassengerSegment;
 use App\Services\Access\AccessScope;
 use App\Services\Booking\BookingService;
 use App\Services\Documents\ETicketService;
@@ -47,6 +49,16 @@ class PassengerController extends Controller
         $this->bookings->cancelPassenger($passenger, ActivityChannel::Admin, $request->input('reason'));
 
         return $this->deleted('Passenger cancelled.');
+    }
+
+    /** Cancel one flight of the passenger (the return of a round trip), keeping the others */
+    public function cancelSegment(Request $request, PassengerSegment $segment): JsonResponse
+    {
+        $this->access->ensureBooking($request->user(), $segment->passenger->booking);
+        $request->validate(['reason' => ['nullable', 'string', 'max:255']]);
+        $segment = $this->bookings->cancelSegment($segment, ActivityChannel::Admin, $request->input('reason'));
+
+        return $this->success("{$segment->flight->flight_number} cancelled for the passenger.", new SegmentResource($segment));
     }
 
     public function eticket(Request $request, Passenger $passenger): Response

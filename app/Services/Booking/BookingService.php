@@ -543,6 +543,49 @@ class BookingService
         });
     }
 
+    /**
+     * Cancel one flight of a passenger and keep the others — e.g. the return of a round trip after the outbound was
+     * flown. The infant's coupon on that flight goes too; the quota seat is freed. Nothing is refunded: an RT price
+     * sits on the first coupon. A passenger left with no other active flight is cancelled with cancelPassenger.
+     */
+    public function cancelSegment(PassengerSegment $segment, ActivityChannel $channel, ?string $reason = null): PassengerSegment
+    {
+        return DB::transaction(function () use ($segment, $channel, $reason) {
+            $segment = PassengerSegment::query()->with(['passenger.booking', 'passenger.infant', 'flight'])->lockForUpdate()->findOrFail($segment->id);
+            $passenger = $segment->passenger;
+
+            if ($passenger->isInfant()) {
+                throw BusinessRuleException::make('infant_segment', 'An infant flies with their adult: cancel the adult\'s flight.');
+            }
+            if ($segment->status === SegmentStatus::Cancelled) {
+                throw BusinessRuleException::make('segment_cancelled', 'This flight is already cancelled for the passenger.');
+            }
+            if ($segment->isCheckedIn()) {
+                throw BusinessRuleException::make('passenger_checked_in', 'The passenger is checked in, boarded or flown on this flight: cancel the check-in first.');
+            }
+            $this->assertNoBaggage(collect([$segment]), 'cancelling the flight');
+
+            $others = $passenger->segments()->whereKeyNot($segment->id)->where('status', '!=', SegmentStatus::Cancelled->value)->count();
+            if ($others === 0) {
+                throw BusinessRuleException::make('last_segment', 'This is the passenger\'s only active flight: cancel the passenger instead.');
+            }
+
+            $infantSegment = $passenger->infant?->segments()->where('flight_id', $segment->flight_id)->first();
+            foreach (array_filter([$segment, $infantSegment]) as $coupon) {
+                $coupon->update(['status' => SegmentStatus::Cancelled, 'seat_number' => null]);
+            }
+
+            $this->accounts->syncBooking($passenger->booking);
+
+            $flight = $segment->flight;
+            $this->logger->log($channel, 'passenger.segment_cancelled',
+                trim("{$flight->flight_number} {$flight->scheduled_departure_at?->toDateString()} cancelled".($reason ? ": {$reason}" : '')),
+                $segment, $segment->flight_id, $passenger->id);
+
+            return $segment->refresh();
+        });
+    }
+
     /** @param array<int> $segmentIds */
     public function setWaitlisted(array $segmentIds, bool $waitlisted): int
     {

@@ -57,6 +57,7 @@ Route::middleware('can:agency.portal')->group(function () {
     Route::get('passengers/{passenger}', [BookingController::class, 'showPassenger']);
     Route::put('passengers/{passenger}', [BookingController::class, 'updatePassenger']);
     Route::delete('passengers/{passenger}', [BookingController::class, 'cancelPassenger']);
+    Route::delete('segments/{segment}', [BookingController::class, 'cancelSegment']);
     Route::get('passengers/{passenger}/eticket', [BookingController::class, 'eticket']);
     Route::post('passengers/{passenger}/eticket/email', [BookingController::class, 'emailEticket']);
     Route::post('etickets/zip', [BookingController::class, 'eticketsZip']);
