@@ -13,6 +13,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\Booking\BookingService;
+use App\Services\Flight\FlightStatistics;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\BuildsFlightData;
@@ -231,6 +232,38 @@ class CheckinFlowTest extends TestCase
         $this->postJson("/api/v1/gate/segments/{$segment->id}/offload", ['type' => 'medical', 'reason' => 'Sick'])->assertOk();
         $this->assertSame(SegmentStatus::CheckedIn, $segment->fresh()->status);
         $this->assertSame('medical', $segment->fresh()->offload_type);
+    }
+
+    public function test_a_removed_bag_stays_in_the_dcs_lists_but_is_not_counted(): void
+    {
+        $segment = $this->book();
+        $rule = BaggageRule::create(['airline_id' => $this->airline->id, 'name' => '1PC 23KG', 'type' => 'piece',
+            'pieces' => 1, 'weight_kg' => 23, 'max_quantity' => 1]);
+        $this->flight->baggageRules()->attach($rule->id);
+        $agent = $this->actingAsRole('station-agent');
+        $this->postJson("/api/v1/dcs/flights/{$this->flight->id}/open")->assertOk();
+        $url = "/api/v1/dcs/segments/{$segment->id}/baggage";
+        $bag = $this->postJson($url, ['baggage_rule_id' => $rule->id, 'pieces' => 1, 'weight_kg' => 20])->assertCreated()->json('data');
+
+        $this->deleteJson("/api/v1/dcs/baggage/{$bag['id']}")->assertOk();
+        $this->assertSoftDeleted('checked_baggage', ['id' => $bag['id'], 'deleted_by' => $agent->id]);
+
+        $list = "/api/v1/dcs/flights/{$this->flight->id}/baggage";
+        $this->getJson($list)->assertOk()->assertJsonCount(0, 'data');
+        $removed = $this->getJson("{$list}?with_removed=1")->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.removed_by', $agent->name)
+            ->assertJsonPath('data.0.tags.0.tag_number', $bag['tags'][0]['tag_number'])->json('data.0');
+        $this->assertNotNull($removed['removed_at']);
+        $this->getJson("/api/v1/dcs/segments/{$segment->id}/baggage-rules")->assertOk()
+            ->assertJsonCount(0, 'data.accepted')->assertJsonPath('data.removed.0.id', $bag['id']);
+
+        // not counted, not printed, not removed twice; the free piece is available again under a new tag number
+        $this->assertSame(0, app(FlightStatistics::class)->baggage($this->flight)['pieces']);
+        $this->getJson("/api/v1/dcs/baggage-tags/{$bag['tags'][0]['id']}")->assertStatus(422)->assertJsonPath('code', 'baggage_removed');
+        $this->deleteJson("/api/v1/dcs/baggage/{$bag['id']}")->assertNotFound();
+        $again = $this->postJson($url, ['baggage_rule_id' => $rule->id, 'pieces' => 1, 'weight_kg' => 18])->assertCreated()
+            ->assertJsonPath('data.excess_pieces', 0)->json('data');
+        $this->assertNotSame($bag['tags'][0]['tag_number'], $again['tags'][0]['tag_number']);
     }
 
     public function test_gate_view_all_permission_reads_the_airlines_flights_but_cannot_board_or_offload(): void

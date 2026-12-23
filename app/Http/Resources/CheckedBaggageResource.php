@@ -43,6 +43,8 @@ class CheckedBaggageResource extends JsonResource
             'description' => $this->description,
             'tags' => $this->whenLoaded('tags', fn () => $this->tags->map(fn ($t) => ['id' => $t->id, 'tag_number' => $t->tag_number, 'sequence' => $t->sequence])),
             'created_at' => $this->created_at?->toIso8601String(),
+            'removed_at' => $this->deleted_at?->toIso8601String(),
+            'removed_by' => $this->whenLoaded('remover', fn () => $this->remover?->name),
         ];
     }
 }
