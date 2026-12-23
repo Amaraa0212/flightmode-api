@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Dcs;
 
 use App\Enums\BaggageType;
 use App\Enums\Gender;
+use App\Exceptions\BusinessRuleException;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaggageRuleResource;
 use App\Http\Resources\CheckedBaggageResource;
@@ -28,13 +29,16 @@ class BaggageController extends Controller
         private readonly BaggagePricing $pricing,
     ) {}
 
-    /** All baggage of the flight (crew included). */
+    /** All baggage of the flight (crew included). ?with_removed=1 adds the bags removed at the counter (removed_at set). */
     public function index(Request $request, Flight $flight): AnonymousResourceCollection
     {
         $this->access->ensureFlight($request->user(), $flight);
 
         return CheckedBaggageResource::collection(
-            $flight->checkedBaggage()->with(['tags', 'rule', 'segment.passenger.booking'])->latest('id')->get()
+            $flight->checkedBaggage()
+                ->when($request->boolean('with_removed'), fn ($q) => $q->withTrashed())
+                ->with(['tags', 'rule', 'remover', 'segment.passenger' => fn ($q) => $q->withTrashed(), 'segment.passenger.booking'])
+                ->latest('id')->get()
         );
     }
 
@@ -59,6 +63,8 @@ class BaggageController extends Controller
             'excess_price_per_piece' => $this->pricing->excessRates($segment->flight, $segment)[0],
             'excess_price_per_kg' => $this->pricing->excessRates($segment->flight, $segment)[1],
             'accepted' => CheckedBaggageResource::collection($segment->checkedBaggage()->with('tags', 'rule')->get())->resolve(),
+            // apart from `accepted`: a removed bag is shown but never counted
+            'removed' => CheckedBaggageResource::collection($segment->checkedBaggage()->onlyTrashed()->with('tags', 'rule', 'remover')->get())->resolve(),
         ]]);
     }
 
@@ -157,6 +163,9 @@ class BaggageController extends Controller
     {
         $tag->load(['flight.airline', 'flight.destination', 'flight.origin', 'checkedBaggage.segment.passenger']);
         $this->access->ensureFlight($request->user(), $tag->flight);
+        if (! $tag->checkedBaggage) {
+            throw BusinessRuleException::make('baggage_removed', "Bag {$tag->tag_number} was removed; its tag cannot be printed.");
+        }
 
         $flight = $tag->flight;
         $baggage = $tag->checkedBaggage;

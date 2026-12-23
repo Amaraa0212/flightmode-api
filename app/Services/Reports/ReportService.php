@@ -51,7 +51,7 @@ class ReportService
             ->groupBy('flight_id')
             ->get()->keyBy('flight_id');
 
-        $baggage = DB::table('checked_baggage')->whereIn('flight_id', $flights->pluck('id'))
+        $baggage = DB::table('checked_baggage')->whereNull('deleted_at')->whereIn('flight_id', $flights->pluck('id'))
             ->select('flight_id')->selectRaw('SUM(pieces) as pieces, SUM(weight_kg) as weight')
             ->groupBy('flight_id')->get()->keyBy('flight_id');
 
@@ -116,7 +116,7 @@ class ReportService
             ->selectRaw('SUM(CASE WHEN status = ? AND offload_type IS NULL THEN 1 ELSE 0 END) as checked_in', [SegmentStatus::CheckedIn->value])
             ->groupBy('flight_id')->get()->keyBy('flight_id');
 
-        $baggage = DB::table('checked_baggage')->whereIn('checked_baggage.flight_id', $flights->pluck('id'))
+        $baggage = DB::table('checked_baggage')->whereNull('checked_baggage.deleted_at')->whereIn('checked_baggage.flight_id', $flights->pluck('id'))
             ->join('passenger_segments', 'passenger_segments.id', '=', 'checked_baggage.passenger_segment_id')
             ->join('passengers', 'passengers.id', '=', 'passenger_segments.passenger_id')
             ->join('bookings', 'bookings.id', '=', 'passengers.booking_id')

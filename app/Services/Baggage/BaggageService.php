@@ -211,6 +211,7 @@ class BaggageService
 
             $tags = $baggage->tags()->pluck('tag_number')->implode(', ');
             $passengerId = $baggage->segment?->passenger_id;
+            $baggage->update(['deleted_by' => auth()->id()]);
             $baggage->delete();
 
             $this->logger->log(ActivityChannel::Dcs, 'baggage.removed', "Bag tags: {$tags}", null, $flight, $passengerId);
